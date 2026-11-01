@@ -608,10 +608,13 @@ body {
 }
 
 /* ── LOADER ─────────────────────────────────── */
+/* En bas à gauche, dans la sidebar (au-dessus du bouton Quitter) :
+   à droite il chevauchait le panneau Résultat. */
 .bird-loader {
   position: fixed;
-  bottom: 28px;
-  right: 28px;
+  bottom: 170px;
+  left: 28px;
+  width: 230px; /* largeur de la sidebar : oiseau centré */
   display: flex;
   flex-direction: column;
   align-items: center;
