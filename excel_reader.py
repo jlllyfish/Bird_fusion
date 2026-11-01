@@ -1,11 +1,13 @@
 """
-Lecture et jointure des fichiers Excel/CSV — Bird 2.
+Lecture et jointure des fichiers Excel/CSV — table « participants » (ex-Bird 2).
 
-Contrairement à Bird 1 (jointure entre onglets d'un même classeur),
-ici la jointure se fait ENTRE PLUSIEURS FICHIERS déposés ensemble.
+La jointure se fait ENTRE PLUSIEURS FICHIERS déposés ensemble.
 Chaque fichier est identifié par son onglet (ou "__csv__" pour un CSV)
 + une colonne distinctive (certains fichiers partagent le même nom
 d'onglet).
+
+Les classeurs « sessions » (jointure entre onglets d'un même fichier) sont
+gérés par workbook_reader.py ; engine.py répartit les fichiers entre les deux.
 """
 
 import csv
@@ -167,7 +169,7 @@ def _read_role(spec: dict, sheets: dict) -> tuple[list[str], list[tuple]]:
     return sheets[actual_sheet]
 
 
-def _match_case(files_content: dict[Path, dict]) -> tuple[dict, dict[str, Path]] | None:
+def match_case(files_content: dict[Path, dict]) -> tuple[dict, dict[str, Path]] | None:
     """
     Essaie de faire correspondre le batch de fichiers déposés à un cas.
     Retourne (case, {role: filepath}) où `role` couvre les rôles requis
@@ -250,7 +252,7 @@ def _apply_lookup(merged: dict, records: list[dict], join_key: list[str]) -> int
     return matched
 
 
-def _load_files(
+def load_files(
     filepaths: list[Path], errors: list[tuple[str, str]] | None = None
 ) -> dict[Path, dict]:
     """Lit tous les fichiers du batch. Les fichiers illisibles sont signalés dans `errors`."""
@@ -322,26 +324,14 @@ def _effective_keys(rows_out: list[dict], full_key: list[str]) -> list[str]:
     return effective or full_key
 
 
-def aggregate_files_by_profile(filepaths: list[Path]) -> list[tuple[list[dict], list[str]]]:
-    """
-    Lit tous les fichiers du batch, détecte le cas et effectue la
-    jointure entre fichiers. Retourne [(rows, effective_upsert_keys)].
-    """
-    files_content = _load_files(filepaths)
-
-    match = _match_case(files_content)
-    if not match:
-        log.warning(f"Aucun cas reconnu pour le batch: {[Path(p).name for p in filepaths]}")
-        return []
-
-    case, assigned = match
-    log.info(f"Cas détecté: {case['label']} — " + ", ".join(f"{r}={p.name}" for r, p in assigned.items()))
-
+def process_case(
+    case: dict, assigned: dict[str, Path], files_content: dict[Path, dict]
+) -> tuple[list[dict], list[str]]:
+    """Jointure entre fichiers pour un cas détecté. Retourne (rows, effective_upsert_keys)."""
     rows_out = _merge_case(case, assigned, files_content)
     effective = _effective_keys(rows_out, case["full_key"])
-
     log.info(f"{case['label']} → {len(rows_out)} lignes, clés: {effective}")
-    return [(rows_out, effective)] if rows_out else []
+    return rows_out, effective
 
 
 # ── Aperçu avant envoi ─────────────────────────────────────────
@@ -411,27 +401,14 @@ def _describe_role(role: str, spec: dict, path: Path, sheets: dict, case: dict) 
     }
 
 
-def build_preview(filepaths: list[Path]) -> dict:
+def preview_case(
+    case: dict, assigned: dict[str, Path], files_content: dict[Path, dict]
+) -> dict:
     """
-    Aperçu avant envoi : détecte le cas, décrit chaque fichier (colonnes lues,
-    1re valeur, colonne Grist cible) et signale les rapprochements incomplets.
+    Aperçu d'un cas détecté : décrit chaque fichier (colonnes lues, 1re valeur,
+    colonne Grist cible) et signale les rapprochements incomplets.
     N'envoie rien vers Grist.
     """
-    errors: list[tuple[str, str]] = []
-    files_content = _load_files(filepaths, errors)
-
-    inventory = [
-        {"name": p.name, "sheets": ["CSV" if s == CSV_SHEET else s for s in content]}
-        for p, content in files_content.items()
-    ]
-    inventory += [{"name": n, "sheets": [], "error": e} for n, e in errors]
-
-    match = _match_case(files_content)
-    if not match:
-        log.warning(f"Aperçu : aucun cas reconnu pour {[Path(p).name for p in filepaths]}")
-        return {"recognized": False, "files": inventory}
-
-    case, assigned = match
     stats: dict[str, dict] = {}
     rows_out = _merge_case(case, assigned, files_content, stats)
     keys = _effective_keys(rows_out, case["full_key"])
@@ -467,16 +444,11 @@ def build_preview(filepaths: list[Path]) -> dict:
                 f"{st['extra']} ligne(s) présentes uniquement dans « {f['name']} » "
                 "seront ajoutées sans données d'inscription."
             )
-    used_paths = set(assigned.values())
-    for p in files_content:
-        if p not in used_paths:
-            warnings.append(f"Fichier non utilisé : « {p.name} » (aucun rôle correspondant dans ce cas).")
     if not rows_out:
         warnings.append("Aucune ligne exploitable dans les fichiers reconnus.")
 
     log.info(f"Aperçu : {case['label']} — {len(rows_out)} lignes, {len(warnings)} avertissement(s)")
     return {
-        "recognized": True,
         "case_label": case["label"],
         "files": files,
         "files_recognized": len(assigned),

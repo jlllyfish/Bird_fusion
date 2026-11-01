@@ -30,19 +30,26 @@ p = argparse.ArgumentParser()
 p.add_argument("--url", default=os.getenv("GRIST_URL", ""))
 p.add_argument("--key", default=os.getenv("GRIST_API_KEY", ""))
 p.add_argument("--doc", default=os.getenv("GRIST_DOC_ID", ""))
-p.add_argument("--table", default=os.getenv("GRIST_TABLE_ID", ""))
+p.add_argument("--table", default="", help="Table à détailler (défaut : celles du .env)")
 args = p.parse_args()
 
 URL = args.url.rstrip("/")
 KEY = args.key
 DOC = args.doc
-TABLE = args.table
+
+# Tables configurées dans le .env (logique -> identifiant Grist)
+CONFIGURED = {
+    "participants": os.getenv("GRIST_TABLE_PARTICIPANTS_ID", ""),
+    "sessions": os.getenv("GRIST_TABLE_SESSIONS_ID", ""),
+}
+TARGETS = [args.table] if args.table else [t for t in CONFIGURED.values() if t]
 
 print(f"\n{'─' * 60}")
 print(f"  URL   : {URL or '❌ manquant'}")
 print(f"  KEY   : {'*' * 8 + '...' if KEY else '❌ manquant'}")
 print(f"  DOC   : {DOC or '❌ manquant'}")
-print(f"  TABLE : {TABLE or '(non spécifiée)'}")
+for _kind, _tid in CONFIGURED.items():
+    print(f"  TABLE {_kind:<12}: {_tid or '(non spécifiée)'}")
 print(f"{'─' * 60}\n")
 
 if not all([URL, KEY, DOC]):
@@ -61,25 +68,29 @@ r.raise_for_status()
 
 tables = r.json().get("tables", [])
 for t in tables:
-    marker = " ◄" if t["id"] == TABLE else ""
+    kinds = [k for k, v in CONFIGURED.items() if v == t["id"]]
+    marker = f" ◄ {', '.join(kinds)}" if kinds else ""
     print(f"  {t['id']}{marker}")
 
 # Colonnes
-target = TABLE or (tables[0]["id"] if tables else None)
-if not target:
-    sys.exit("\nAucune table trouvée.")
+if not TARGETS:
+    if not tables:
+        sys.exit("\nAucune table trouvée.")
+    TARGETS = [tables[0]["id"]]
 
-print(f"\n── COLONNES de '{target}' ───────────────────────────────")
-r2 = requests.get(
-    f"{URL}/api/docs/{DOC}/tables/{target}/columns", headers=headers, timeout=10
-)
-if not r2.ok:
-    sys.exit(f"❌ {r2.status_code} {r2.text}")
+for target in TARGETS:
+    print(f"\n── COLONNES de '{target}' ───────────────────────────────")
+    r2 = requests.get(
+        f"{URL}/api/docs/{DOC}/tables/{target}/columns", headers=headers, timeout=10
+    )
+    if not r2.ok:
+        print(f"❌ {r2.status_code} {r2.text}")
+        continue
 
-cols = r2.json().get("columns", [])
-print(f"  {'ID (COLUMN_MAP)':<40} Label affiché")
-print(f"  {'─' * 40} {'─' * 25}")
-for c in cols:
-    print(f"  {c['id']:<40} {c['fields'].get('label', c['id'])}")
+    cols = r2.json().get("columns", [])
+    print(f"  {'ID (COLUMN_MAP / SESSION_COLUMN_MAP)':<40} Label affiché")
+    print(f"  {'─' * 40} {'─' * 25}")
+    for c in cols:
+        print(f"  {c['id']:<40} {c['fields'].get('label', c['id'])}")
 
-print("\n→ Utilisez les IDs dans COLUMN_MAP et UPSERT_KEYS\n")
+print("\n→ Utilisez les IDs dans COLUMN_MAP, SESSION_COLUMN_MAP et les clés d'upsert\n")

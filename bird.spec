@@ -23,7 +23,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='Bird2',
+    name='Bird',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

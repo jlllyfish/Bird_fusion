@@ -1,10 +1,21 @@
 # ─────────────────────────────────────────────────────────────
-#  MAPPING CONFIGURATION — Bird 2
+#  MAPPING CONFIGURATION — Bird
 # ─────────────────────────────────────────────────────────────
 #
-# Contrairement à Bird 1 (jointure entre onglets d'UN MÊME fichier),
-# Bird 2 joint des données réparties sur PLUSIEURS FICHIERS Excel
-# déposés ensemble dans un même import.
+# Bird alimente DEUX tables Grist. Chaque fichier déposé est reconnu
+# automatiquement (jamais par son nom de fichier) et envoyé vers sa table :
+#
+#   • table « participants » — données réparties sur PLUSIEURS FICHIERS
+#     déposés ensemble : cas A / B / C (section ci-dessous)
+#   • table « sessions »     — données réparties sur plusieurs ONGLETS d'UN
+#     MÊME classeur : profils SESSION_PROFILES (section en fin de fichier)
+#
+# Les identifiants de tables Grist se règlent dans le .env :
+#   GRIST_TABLE_PARTICIPANTS_ID et GRIST_TABLE_SESSIONS_ID
+#
+# ═════════════════════════════════════════════════════════════
+#  TABLE « PARTICIPANTS » — jointure entre fichiers
+# ═════════════════════════════════════════════════════════════
 #
 # Chaque fichier est identifié par son onglet + une colonne
 # "distinctive" (présente uniquement dans ce fichier), car certains
@@ -22,6 +33,7 @@
 #
 # Le cas utilisé est déterminé automatiquement selon les fichiers
 # reconnus dans le batch déposé (voir excel_reader.py).
+# "table" désigne la table cible (« participants » par défaut).
 
 # ── MAPPING COLONNES Excel → Grist ────────────────────────────
 # Toutes les colonnes de tous les fichiers/cas, centralisées ici.
@@ -54,7 +66,8 @@ CSV_MAIL_ROLE = {
 
 # ── CAS A : 3 fichiers (HRA-Par_période_de_formation / HRA-Par_session-periodes / HRA-Présence-Absence_periodes) ──
 CASE_A = {
-    "label": "Période de formation",
+    "label": "Inscriptions · période de formation",
+    "table": "participants",
     "full_key": ["Libelle", "Stage", "Session", "Presentation_du_nom", "Numero_de_periode"],
     "roles": {
         "principal": {
@@ -98,7 +111,8 @@ CASE_A = {
 
 # ── CAS B : 2 fichiers (HRA-Gérer_les_inscriptions / HRA-Présence-Absence_session) ──
 CASE_B = {
-    "label": "Session",
+    "label": "Inscriptions · session",
+    "table": "participants",
     "full_key": ["Libelle", "Stage", "Session", "Presentation_du_nom"],
     "roles": {
         "principal": {
@@ -131,7 +145,8 @@ CASE_B = {
 
 # ── CAS C : le CSV de mails déposé seul ────────────────────────
 CASE_C = {
-    "label": "CSV mails seul",
+    "label": "Mails des participants (CSV seul)",
+    "table": "participants",
     "full_key": ["Presentation_du_nom"],
     "roles": {
         "principal": CSV_MAIL_ROLE,
@@ -145,3 +160,97 @@ BATCH_SIZE: int = 500
 # Colonnes à ne pas envoyer si elles valent None
 # (évite d'écraser des données existantes avec des blancs)
 SKIP_NONE_COLS: set[str] = {"Numero_de_periode", "Nbre_heures_suivies", "Etablissement", "Mail_participant"}
+
+
+# ═════════════════════════════════════════════════════════════
+#  TABLE « SESSIONS » — jointure entre onglets d'un même classeur
+# ═════════════════════════════════════════════════════════════
+#
+# Chaque profil définit :
+#   "label"     : nom affiché dans l'aperçu
+#   "detect"    : onglet dont la présence identifie ce type de fichier
+#   "main"      : onglet principal (une ligne = une ligne Grist)
+#   "main_cols" : colonnes à extraire de l'onglet principal
+#   "joins"     : onglets secondaires à joindre sur SESSION_JOIN_KEY
+#
+# L'ordre des profils compte : le premier qui matche est utilisé.
+
+# Clé de jointure commune aux onglets d'un classeur
+SESSION_JOIN_KEY = ["Libellé", "Stage", "Session"]
+
+SESSION_PROFILES = [
+    {
+        # Sessions AVEC périodes
+        "table":     "sessions",
+        "label":     "Sessions avec périodes",
+        "detect":    "2.1 Période de la session",
+        "main":      "2.1 Période de la session",
+        "main_cols": [
+            "Libellé", "Stage", "Session",
+            "Période de la session",
+            "Date de début", "Date de fin",
+            "Etat de la période",
+            "Nombre d'heures rémunérées / période",
+            "Heure de début", "Heure de fin",
+        ],
+        "joins": {
+            "Organiser des sessions": ["Participants maximum"],
+            "1.1 Lieu de la session": ["Lieu de formation", "Code du lieu"],
+        },
+    },
+    {
+        # Sessions sans période — nb heures (onglet "Créer une session")
+        "table":     "sessions",
+        "label":     "Sessions sans période · nombre d'heures",
+        "detect":    "Créer une session",
+        "main":      "Créer une session",
+        "main_cols": [
+            "Libellé", "Stage", "Session",
+            "Date de début", "Date de fin",
+            "Nombre d'heures rémunérées",
+            "Heure de début", "Heure de fin",
+        ],
+        "joins": {},
+    },
+    {
+        # Sessions sans période — standard (onglet "Organiser des sessions")
+        "table":     "sessions",
+        "label":     "Sessions sans période · standard",
+        "detect":    "Organiser des sessions",
+        "main":      "Organiser des sessions",
+        "main_cols": [
+            "Libellé", "Stage", "Session",
+            "Date de début", "Date de fin",
+            "Participants maximum", "Class Status",
+        ],
+        "joins": {
+            "1.1 Lieu de la session": ["Lieu de formation", "Code du lieu"],
+        },
+    },
+]
+
+# Colonnes Excel → Grist (table « sessions »)
+SESSION_COLUMN_MAP: dict[str, str] = {
+    "Libellé":                              "Libelle",
+    "Stage":                                "Stage",
+    "Session":                              "Session",
+    "Période de la session":                "N_periode",
+    "Date de début":                        "Date_de_debut",
+    "Date de fin":                          "Date_de_fin",
+    "Etat de la période":                   "Etat_de_la_periode",
+    "Class Status":                         "Etat_de_la_periode",
+    "Nombre d'heures rémunérées / période": "Nombre_d_heures",
+    "Nombre d'heures rémunérées":           "Nombre_d_heures",
+    "Heure de début":                       "Heure_de_debut",
+    "Heure de fin":                         "Heure_de_fin",
+    "Participants maximum":                 "Participants_maximum",
+    "Lieu de formation":                    "Lieu_de_formation",
+    "Code du lieu":                         "Code_du_lieu",
+}
+
+# Clés d'upsert : 4 clés pour les fichiers avec périodes,
+# 3 pour les fichiers sans période (N_periode est alors absent)
+SESSION_UPSERT_KEYS: list[str] = ["Libelle", "Stage", "Session", "N_periode"]
+
+# Colonnes à ne pas envoyer si elles valent None
+SESSION_SKIP_NONE_COLS: set[str] = {"N_periode", "Nombre_d_heures", "Heure_de_debut", "Heure_de_fin"}

@@ -6,6 +6,7 @@ Gestion du proxy PAC optionnel via .env
 import os
 import sys
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
@@ -41,13 +42,13 @@ load_dotenv(base_dir / ".env", override=True)
 _DEFAULT_GRIST_URL = ""
 _DEFAULT_GRIST_API_KEY = ""
 _DEFAULT_GRIST_DOC_ID = ""
-_DEFAULT_GRIST_TABLE_ID = ""
+_DEFAULT_GRIST_TABLE_PARTICIPANTS_ID = ""
+_DEFAULT_GRIST_TABLE_SESSIONS_ID = ""
 _DEFAULT_PROXY_PAC_URL = ""
 
 GRIST_URL = os.getenv("GRIST_URL", _DEFAULT_GRIST_URL).rstrip("/")
 GRIST_API_KEY = os.getenv("GRIST_API_KEY", _DEFAULT_GRIST_API_KEY)
 GRIST_DOC_ID = os.getenv("GRIST_DOC_ID", _DEFAULT_GRIST_DOC_ID)
-GRIST_TABLE = os.getenv("GRIST_TABLE_ID", _DEFAULT_GRIST_TABLE_ID)
 PROXY_PAC_URL = os.getenv("PROXY_PAC_URL", _DEFAULT_PROXY_PAC_URL)
 
 # Propager les valeurs résolues (avec fallback appliqué) dans
@@ -55,8 +56,29 @@ PROXY_PAC_URL = os.getenv("PROXY_PAC_URL", _DEFAULT_PROXY_PAC_URL)
 os.environ.setdefault("GRIST_URL", GRIST_URL)
 os.environ.setdefault("GRIST_API_KEY", GRIST_API_KEY)
 os.environ.setdefault("GRIST_DOC_ID", GRIST_DOC_ID)
-os.environ.setdefault("GRIST_TABLE_ID", GRIST_TABLE)
 os.environ.setdefault("PROXY_PAC_URL", PROXY_PAC_URL)
+
+# ── Tables Grist ────────────────────────────────────────────────
+# Bird alimente deux tables du même document. Les cas / profils de
+# mapping.py désignent leur table par un nom logique ("participants",
+# "sessions") ; les identifiants Grist se règlent ici (via .env).
+TABLE_ENV = {
+    "participants": "GRIST_TABLE_PARTICIPANTS_ID",
+    "sessions": "GRIST_TABLE_SESSIONS_ID",
+}
+_TABLE_DEFAULTS = {
+    "participants": _DEFAULT_GRIST_TABLE_PARTICIPANTS_ID,
+    "sessions": _DEFAULT_GRIST_TABLE_SESSIONS_ID,
+}
+TABLE_LABELS = {"participants": "Participants", "sessions": "Sessions"}
+TABLES = {k: os.getenv(env, _TABLE_DEFAULTS[k]) for k, env in TABLE_ENV.items()}
+for _k, _env in TABLE_ENV.items():
+    os.environ.setdefault(_env, TABLES[_k])
+
+
+def table_id(table: str) -> str:
+    """Identifiant Grist de la table logique ("" si non configurée)."""
+    return TABLES.get(table, "")
 
 _session = None
 _session_lock = threading.Lock()
@@ -111,14 +133,14 @@ def _headers() -> dict:
     }
 
 
-def _records_url() -> str:
-    return f"{GRIST_URL}/api/docs/{GRIST_DOC_ID}/tables/{GRIST_TABLE}/records"
+def _records_url(table: str) -> str:
+    return f"{GRIST_URL}/api/docs/{GRIST_DOC_ID}/tables/{table_id(table)}/records"
 
 
-def _count_grist_rows() -> int:
+def count_rows(table: str) -> int:
     try:
         resp = _build_session().get(
-            _records_url(),
+            _records_url(table),
             headers=_headers(),
             params={"fields": "id"},
             timeout=15,
@@ -130,10 +152,10 @@ def _count_grist_rows() -> int:
         return 0
 
 
-def fetch_records() -> list[dict] | None:
+def fetch_records(table: str) -> list[dict] | None:
     """Toutes les lignes de la table Grist ({colonne: valeur}). None si la lecture échoue."""
     try:
-        resp = _build_session().get(_records_url(), headers=_headers(), timeout=60)
+        resp = _build_session().get(_records_url(table), headers=_headers(), timeout=60)
         if not resp.ok:
             return None
         return [r.get("fields", {}) for r in resp.json().get("records", [])]
@@ -152,6 +174,27 @@ def _cmp(value):
     return value
 
 
+def _iso_to_epoch(text: str) -> float | None:
+    """Date/heure ISO -> secondes (UTC), comme les colonnes Date de Grist."""
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def _same(sent, current) -> bool:
+    a, b = _cmp(sent), _cmp(current)
+    if a == b:
+        return True
+    # Colonne Date Grist : renvoyée en secondes alors qu'on envoie une date ISO
+    if isinstance(a, str) and isinstance(b, float):
+        return _iso_to_epoch(a) == b
+    return False
+
+
 def count_changes(existing: list[dict], rows: list[dict], upsert_keys: list[str]) -> dict:
     """
     Compare les lignes à envoyer avec la table Grist actuelle, sans rien écrire.
@@ -167,14 +210,14 @@ def count_changes(existing: list[dict], rows: list[dict], upsert_keys: list[str]
         matches = index.get(tuple(_cmp(row.get(k)) for k in upsert_keys))
         if not matches:
             added += 1
-        elif any(_cmp(row[c]) != _cmp(rec.get(c)) for rec in matches for c in row):
+        elif any(not _same(row[c], rec.get(c)) for rec in matches for c in row):
             modified += 1
         else:
             unchanged += 1
     return {"added": added, "modified": modified, "unchanged": unchanged}
 
 
-def send_rows(rows: list[dict], upsert_keys: list[str]) -> dict:
+def send_rows(table: str, rows: list[dict], upsert_keys: list[str]) -> dict:
     if not rows:
         return {"rows_sent": 0}
 
@@ -189,12 +232,12 @@ def send_rows(rows: list[dict], upsert_keys: list[str]) -> dict:
         payload = {"records": records}
         params = {"allow_empty_require": "1"}
         resp = session.put(
-            _records_url(), json=payload, headers=_headers(), params=params, timeout=30
+            _records_url(table), json=payload, headers=_headers(), params=params, timeout=30
         )
     else:
         payload = {"records": [{"fields": r} for r in rows]}
         resp = session.post(
-            _records_url(), json=payload, headers=_headers(), timeout=30
+            _records_url(table), json=payload, headers=_headers(), timeout=30
         )
 
     if not resp.ok:
@@ -203,8 +246,8 @@ def send_rows(rows: list[dict], upsert_keys: list[str]) -> dict:
     return {"rows_sent": len(rows)}
 
 
-def fetch_columns() -> list[str]:
-    url = f"{GRIST_URL}/api/docs/{GRIST_DOC_ID}/tables/{GRIST_TABLE}/columns"
+def fetch_columns(table: str) -> list[str]:
+    url = f"{GRIST_URL}/api/docs/{GRIST_DOC_ID}/tables/{table_id(table)}/columns"
     resp = _build_session().get(url, headers=_headers(), timeout=10)
     if not resp.ok:
         raise RuntimeError(f"Grist {resp.status_code}: {resp.text}")
@@ -227,13 +270,26 @@ def check_config() -> tuple[bool, str]:
         missing.append("GRIST_API_KEY")
     if not GRIST_DOC_ID:
         missing.append("GRIST_DOC_ID")
-    if not GRIST_TABLE:
-        missing.append("GRIST_TABLE_ID")
+    configured = [k for k in TABLES if TABLES[k]]
+    if not configured:
+        missing.append("GRIST_TABLE_PARTICIPANTS_ID et/ou GRIST_TABLE_SESSIONS_ID")
     if missing:
-        return False, f"Variables manquantes : {', '.join(missing)}"
+        msg = f"Variables manquantes : {', '.join(missing)}"
+        if os.getenv("GRIST_TABLE_ID"):
+            msg += (
+                "\nGRIST_TABLE_ID n'est plus utilisée : la renommer en "
+                "GRIST_TABLE_PARTICIPANTS_ID ou GRIST_TABLE_SESSIONS_ID."
+            )
+        return False, msg
     try:
-        fetch_columns()
+        lines = []
+        for kind in configured:
+            try:
+                fetch_columns(kind)
+            except Exception as e:
+                return False, f"Table « {TABLES[kind]} » ({TABLE_LABELS[kind]}) : {e}"
+            lines.append(f"{TABLE_LABELS[kind]} : {TABLES[kind]}")
         doc_name = fetch_doc_name()
-        return True, f"{doc_name}\n{GRIST_TABLE}"
+        return True, "\n".join([doc_name, *lines])
     except Exception as e:
         return False, str(e)

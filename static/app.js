@@ -189,32 +189,114 @@ function renderPreviewFile(f) {
     </details>`;
 }
 
+function renderSheet(sh) {
+  const rows = sh.columns.map((c) => `
+    <tr>
+      <td>${escHtml(c.source)}</td>
+      <td class="tbl-val">${c.first ? escHtml(c.first) : `<span class="tbl-empty">—</span>`}</td>
+      <td><code>${escHtml(c.grist)}</code>${c.key ? badge("Clé", "badge-key") : ""}</td>
+    </tr>`).join("");
+
+  const shown = sh.ignored.slice(0, 10).map(escHtml).join(", ");
+  const ignored = sh.ignored.length
+    ? `<p class="acc-ignored">${plural(sh.ignored.length, "colonne")} non importée${sh.ignored.length > 1 ? "s" : ""} : ${shown}${sh.ignored.length > 10 ? ", …" : ""}</p>`
+    : "";
+
+  return `
+    <details class="acc"${sh.role === "main" ? " open" : ""}>
+      <summary class="acc-head">
+        <span class="acc-name">${escHtml(sh.name)}</span>
+        ${badge(sh.role_label, sh.role === "main" ? "badge-main" : "badge-grey")}
+        <span class="acc-meta">${plural(sh.rows, "ligne")} · ${plural(sh.cols_read, "colonne")} lue${sh.cols_read > 1 ? "s" : ""} · ${sh.columns.length} importée${sh.columns.length > 1 ? "s" : ""}</span>
+        ${ICON_CHEV}
+      </summary>
+      <div class="acc-body">
+        <p class="acc-sub">${escHtml(sh.note)}</p>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <caption class="sr-only">Colonnes lues dans l'onglet ${escHtml(sh.name)}</caption>
+            <thead>
+              <tr><th scope="col">Colonne du fichier</th><th scope="col">Première valeur</th><th scope="col">Colonne Grist</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        ${ignored}
+      </div>
+    </details>`;
+}
+
+// Classeur « sessions » : un bloc par fichier, un accordéon par onglet lu
+function renderWorkbookFile(f) {
+  const warn = f.warnings.length ? alertBox("warn", f.warnings.map(escHtml)) : "";
+  return `
+    <div class="pv-file">
+      <div class="pv-file-head">
+        <span class="pv-file-name">${escHtml(f.name)}</span>
+        ${badge(f.profile_label, "badge-ok")}
+        <span class="pv-file-sub">${plural(f.rows, "ligne")} · upsert sur ${escHtml(f.upsert_keys.join(", "))}</span>
+      </div>
+      ${warn}
+      <div class="acc-group">${f.sheets.map(renderSheet).join("")}</div>
+    </div>`;
+}
+
+// Une section par table Grist cible
+function renderSection(sec) {
+  const tableName = sec.table_id
+    ? `<code>${escHtml(sec.table_id)}</code>`
+    : badge("non configurée", "badge-err");
+  let meta;
+  let body;
+  if (sec.kind === "case") {
+    meta = `${badge("Cas : " + sec.case_label, "badge-ok")}
+      <span class="pv-file-sub">${plural(sec.files_recognized, "fichier")} · ${plural(sec.total_rows, "ligne")} · upsert sur ${escHtml(sec.upsert_keys.join(", "))}</span>`;
+    body = (sec.warnings.length ? alertBox("warn", sec.warnings.map(escHtml)) : "")
+      + `<div class="acc-group">${sec.files.map(renderPreviewFile).join("")}</div>`;
+  } else {
+    meta = `<span class="pv-file-sub">${plural(sec.files.length, "classeur")} · ${plural(sec.total_rows, "ligne")}</span>`;
+    body = sec.files.map(renderWorkbookFile).join("");
+  }
+  return `
+    <section class="pv-table">
+      <div class="pv-table-head">
+        <h3 class="pv-table-title">${escHtml(sec.table_label)} ${tableName}</h3>
+        ${meta}
+      </div>
+      ${body}
+    </section>`;
+}
+
 function renderPreview(data) {
   previewOk = false;
   let html = `<h2 class="preview-title">Aperçu avant envoi</h2>`;
 
+  const unrecognized = (data.unrecognized || []).map((f) => {
+    const detail = f.error
+      ? `fichier illisible : ${escHtml(f.error)}`
+      : `onglets : ${f.sheets.map(escHtml).join(", ") || "aucun"}`;
+    return `<strong>${escHtml(f.name)}</strong> — non reconnu, ce fichier sera ignoré (${detail}).`;
+  });
+
   if (!data.success) {
     html += alertBox("err", [escHtml(data.error || "Analyse impossible")]);
   } else if (!data.recognized) {
-    const inv = data.files.map((f) =>
-      f.error
-        ? `<strong>${escHtml(f.name)}</strong> — fichier illisible : ${escHtml(f.error)}`
-        : `<strong>${escHtml(f.name)}</strong> — onglets : ${f.sheets.map(escHtml).join(", ") || "aucun"}`
-    );
     html += alertBox("err", [
-      "Ces fichiers ne correspondent à aucun cas connu (voir mapping.py).",
-      ...inv,
+      "Aucun fichier ne correspond à un cas ou à un profil connu (voir mapping.py).",
+      ...unrecognized,
     ]);
   } else {
-    previewOk = data.total_rows > 0;
+    previewOk = data.total_rows > 0 && data.blocked.length === 0;
+    const nTables = data.sections.length;
     html += `
       <p class="preview-summary">
-        ${badge("Cas : " + data.case_label, "badge-ok")}
-        <span>${plural(data.files_recognized, "fichier")} reconnu${data.files_recognized > 1 ? "s" : ""} · ${plural(data.total_rows, "ligne")} · mode Upsert sur ${escHtml(data.upsert_keys.join(", "))}</span>
+        ${badge(plural(data.files_recognized, "fichier") + " reconnu" + (data.files_recognized > 1 ? "s" : ""), "badge-ok")}
+        <span>${plural(data.total_rows, "ligne")} à envoyer vers ${plural(nTables, "table")} · mode Upsert</span>
       </p>`;
-    if (data.warnings.length) html += alertBox("warn", data.warnings.map(escHtml));
-    html += `<div class="acc-group">${data.files.map(renderPreviewFile).join("")}</div>`;
-    html += `<p class="preview-note">« — » : cellule vide · ${badge("Clé", "badge-key")} : colonne utilisée pour l'upsert (fichier principal) ou pour la jointure entre fichiers.</p>`;
+    if (data.blocked.length) html += alertBox("err", data.blocked.map(escHtml));
+    if (unrecognized.length) html += alertBox("warn", unrecognized);
+    html += data.sections.map(renderSection).join("");
+    html += `<p class="preview-note">« — » : cellule vide · ${badge("Clé", "badge-key")} : colonne utilisée pour l'upsert (fichier ou onglet principal) ou pour la jointure.</p>`;
   }
 
   previewBody.innerHTML = html;
@@ -243,61 +325,65 @@ async function doImport() {
   }
 }
 
-function showResult(data) {
-  resultEmpty.classList.add("hidden");
-  resultCard.classList.remove("hidden");
-
-  if (data.success) {
-    const total = data.rows_processed || 0;
-    const added = data.inserted || 0;
-    const files = data.files_processed || 0;
-    const detailed = data.modified !== null && data.modified !== undefined;
-    const table = data.table ? `Table « ${escHtml(data.table)} »` : "Table Grist";
-
-    // Cercle SVG (circonférence ≈ 163.4 pour r=26)
-    const circ = 163.4;
-    const statRow = (label, sub, value, ratio, color) => `
+// Cercle SVG (circonférence ≈ 163.4 pour r=26)
+const CIRC = 163.4;
+function statRow(label, sub, value, ratio, color) {
+  return `
         <div class="stat-row">
           <div><div class="stat-label">${label}</div><div class="stat-sub">${sub}</div></div>
           <div class="stat-circle">
             <svg width="48" height="48" viewBox="0 0 60 60">
               <circle cx="30" cy="30" r="26" fill="none" stroke="#FFF6D8" stroke-width="6"/>
-              <circle cx="30" cy="30" r="26" fill="none" stroke="${color}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${Math.min(ratio, 1) * circ} ${circ}" transform="rotate(-90 30 30)"/>
+              <circle cx="30" cy="30" r="26" fill="none" stroke="${color}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${Math.min(ratio, 1) * CIRC} ${CIRC}" transform="rotate(-90 30 30)"/>
             </svg>
             <div class="stat-circle-val">${value}</div>
           </div>
         </div>`;
-    const part = (n) => (total > 0 ? n / total : 0);
+}
 
-    const rowsHtml = detailed
-      ? statRow("Lignes ajoutées", "nouvelles dans Grist", added, part(added), "#F7C600") +
-        statRow("Lignes modifiées", "valeurs mises à jour", data.modified, part(data.modified), "#171717") +
-        statRow("Lignes inchangées", "déjà à jour", data.unchanged, part(data.unchanged), "#B89400")
-      : statRow("Lignes ajoutées", "sur ce lot", added, part(added), "#F7C600") +
-        statRow("Lignes traitées", "au total", total, total > 0 ? 1 : 0, "#171717") +
-        statRow("Fichiers traités", "ce lot", files, Math.min(files / 5, 1), "#B89400");
+function renderTableResult(t, multi) {
+  const total = t.rows_processed || 0;
+  const added = t.inserted || 0;
+  const files = (t.files || []).length;
+  const detailed = t.modified !== null && t.modified !== undefined;
+  const table = t.table_id ? `Table « ${escHtml(t.table_id)} »` : "Table Grist";
+  const part = (n) => (total > 0 ? n / total : 0);
 
-    const keysHtml = data.upsert && data.upsert_keys?.length
-      ? `<div class="keys-block">
-          <span class="keys-label-text">Clés d'upsert</span>
-          <div class="keys-tags">${data.upsert_keys.map(k => `<span class="key-tag">${escHtml(k)}</span>`).join("")}</div>
-         </div>`
-      : "";
+  const rowsHtml = detailed
+    ? statRow("Lignes ajoutées", "nouvelles dans Grist", added, part(added), "#F7C600") +
+      statRow("Lignes modifiées", "valeurs mises à jour", t.modified, part(t.modified), "#171717") +
+      statRow("Lignes inchangées", "déjà à jour", t.unchanged, part(t.unchanged), "#B89400")
+    : statRow("Lignes ajoutées", "sur ce lot", added, part(added), "#F7C600") +
+      statRow("Lignes traitées", "au total", total, total > 0 ? 1 : 0, "#171717") +
+      statRow("Fichiers traités", "ce lot", files, Math.min(files / 5, 1), "#B89400");
 
-    let title;
-    let sub;
-    if (data.up_to_date) {
-      title = `${table} déjà à jour`;
-      sub = `Aucune ligne ajoutée ni modifiée · ${plural(total, "ligne")} vérifiée${total > 1 ? "s" : ""}`;
-    } else if (detailed) {
-      title = "Synchronisation réussie";
-      sub = `${table} : ${added} ajoutée${added > 1 ? "s" : ""} · ${data.modified} modifiée${data.modified > 1 ? "s" : ""} · ${data.unchanged} inchangée${data.unchanged > 1 ? "s" : ""}`;
-    } else {
-      title = "Synchronisation réussie";
-      sub = `${table} · ${plural(total, "ligne")} traitée${total > 1 ? "s" : ""}`;
-    }
+  const keysHtml = t.upsert && t.upsert_keys?.length
+    ? `<div class="keys-block">
+        <span class="keys-label-text">Clés d'upsert</span>
+        <div class="keys-tags">${t.upsert_keys.map((k) => `<span class="key-tag">${escHtml(k)}</span>`).join("")}</div>
+       </div>`
+    : "";
 
-    resultContent.innerHTML = `
+  let title;
+  let sub;
+  if (t.up_to_date) {
+    title = `${table} déjà à jour`;
+    sub = `Aucune ligne ajoutée ni modifiée · ${plural(total, "ligne")} vérifiée${total > 1 ? "s" : ""}`;
+  } else if (detailed) {
+    title = "Synchronisation réussie";
+    sub = `${table} : ${added} ajoutée${added > 1 ? "s" : ""} · ${t.modified} modifiée${t.modified > 1 ? "s" : ""} · ${t.unchanged} inchangée${t.unchanged > 1 ? "s" : ""}`;
+  } else {
+    title = "Synchronisation réussie";
+    sub = `${table} · ${plural(total, "ligne")} traitée${total > 1 ? "s" : ""}`;
+  }
+
+  const head = multi
+    ? `<h3 class="result-table-title">${escHtml(t.table_label)}</h3>`
+    : "";
+
+  return `
+    <div class="result-table">
+      ${head}
       <div class="stat-block">${rowsHtml}
       </div>
       ${keysHtml}
@@ -311,9 +397,26 @@ function showResult(data) {
           <strong>${title}</strong>
           <span>${sub}</span>
         </div>
-      </div>`;
+      </div>
+    </div>`;
+}
+
+function showResult(data) {
+  resultEmpty.classList.add("hidden");
+  resultCard.classList.remove("hidden");
+
+  const tables = data.tables || [];
+  const done = tables.map((t) => renderTableResult(t, tables.length > 1 || !data.success)).join("");
+
+  if (data.success) {
+    resultContent.innerHTML = done;
   } else {
+    // Tables déjà envoyées avant l'erreur (le cas échéant), puis l'erreur
+    const partial = done
+      ? `<p class="result-partial">Déjà envoyé avant l'erreur :</p>${done}`
+      : "";
     resultContent.innerHTML = `
+      ${partial}
       <div class="result-err-banner">
         <h3>✕ Erreur</h3>
         <pre>${escHtml(data.error || "Erreur inconnue")}</pre>
