@@ -213,6 +213,21 @@ SESSION_PROFILES = [
         "joins": {},
     },
     {
+        # Sessions sans période — nb heures, export « Définir les sessions »
+        # (même contenu que "Créer une session", autre nom d'onglet)
+        "table":     "sessions",
+        "label":     "Sessions sans période · nombre d'heures (Définir les sessions)",
+        "detect":    "Définir les sessions",
+        "main":      "Définir les sessions",
+        "main_cols": [
+            "Libellé", "Stage", "Session",
+            "Date de début", "Date de fin",
+            "Nombre d'heures rémunérées",
+            "Heure de début", "Heure de fin",
+        ],
+        "joins": {},
+    },
+    {
         # Sessions sans période — standard (onglet "Organiser des sessions")
         "table":     "sessions",
         "label":     "Sessions sans période · standard",
