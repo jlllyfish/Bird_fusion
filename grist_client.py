@@ -201,9 +201,12 @@ def _same(sent, current) -> bool:
     return False
 
 
-def count_changes(existing: list[dict], rows: list[dict], upsert_keys: list[str]) -> dict:
+def count_changes(
+    existing: list[dict], rows: list[dict], upsert_keys: list[str], ignore=()
+) -> dict:
     """
     Compare les lignes à envoyer avec la table Grist actuelle, sans rien écrire.
+    `ignore` : colonnes jamais écrasées (envoyées à la création seulement).
     Retourne {"added": n, "modified": n, "unchanged": n}.
     """
     index: dict[tuple, list[dict]] = {}
@@ -216,7 +219,9 @@ def count_changes(existing: list[dict], rows: list[dict], upsert_keys: list[str]
         matches = index.get(tuple(_cmp(row.get(k)) for k in upsert_keys))
         if not matches:
             added += 1
-        elif any(not _same(row[c], rec.get(c)) for rec in matches for c in row):
+        elif any(
+            not _same(row[c], rec.get(c)) for rec in matches for c in row if c not in ignore
+        ):
             modified += 1
         else:
             unchanged += 1
@@ -239,31 +244,65 @@ def diff_snapshots(before: dict, after: dict, columns) -> dict:
     return {"inserted": inserted, "modified": modified}
 
 
-def send_rows(table: str, rows: list[dict], upsert_keys: list[str]) -> dict:
+def _put_records(session, table: str, records: list[dict], extra: dict | None = None):
+    params = {"allow_empty_require": "1", **(extra or {})}
+    resp = session.put(
+        _records_url(table),
+        json={"records": records},
+        headers=_headers(),
+        params=params,
+        timeout=30,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"Grist {resp.status_code}: {resp.text}")
+
+
+def send_rows(
+    table: str, rows: list[dict], upsert_keys: list[str], insert_only=()
+) -> dict:
+    """
+    Envoie les lignes (upsert si `upsert_keys`, sinon ajout simple).
+    `insert_only` : colonnes écrites à la création d'une ligne seulement ; une ligne
+    déjà présente dans Grist ne les voit pas modifiées (deux passes : création seule,
+    puis mise à jour seule sans ces colonnes).
+    """
     if not rows:
         return {"rows_sent": 0}
 
     session = _build_session()
 
     if upsert_keys:
-        records = []
-        for row in rows:
-            require = {k: row[k] for k in upsert_keys if k in row}
-            fields = {k: v for k, v in row.items() if k not in upsert_keys}
-            records.append({"require": require, "fields": fields})
-        payload = {"records": records}
-        params = {"allow_empty_require": "1"}
-        resp = session.put(
-            _records_url(table), json=payload, headers=_headers(), params=params, timeout=30
-        )
-    else:
-        payload = {"records": [{"fields": r} for r in rows]}
-        resp = session.post(
-            _records_url(table), json=payload, headers=_headers(), timeout=30
-        )
+        skip_on_update = [
+            c for c in insert_only if c not in upsert_keys and any(c in r for r in rows)
+        ]
 
-    if not resp.ok:
-        raise RuntimeError(f"Grist {resp.status_code}: {resp.text}")
+        def build(skip=()):
+            return [
+                {
+                    "require": {k: row[k] for k in upsert_keys if k in row},
+                    "fields": {
+                        k: v
+                        for k, v in row.items()
+                        if k not in upsert_keys and k not in skip
+                    },
+                }
+                for row in rows
+            ]
+
+        if skip_on_update:
+            _put_records(session, table, build(), {"noupdate": "1"})  # création seule
+            _put_records(session, table, build(skip_on_update), {"noadd": "1"})  # mise à jour seule
+        else:
+            _put_records(session, table, build())
+    else:
+        resp = session.post(
+            _records_url(table),
+            json={"records": [{"fields": r} for r in rows]},
+            headers=_headers(),
+            timeout=30,
+        )
+        if not resp.ok:
+            raise RuntimeError(f"Grist {resp.status_code}: {resp.text}")
 
     return {"rows_sent": len(rows)}
 

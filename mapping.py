@@ -68,7 +68,7 @@ CSV_MAIL_ROLE = {
 CASE_A = {
     "label": "Inscriptions · période de formation",
     "table": "participants",
-    "full_key": ["Libelle", "Stage", "Session", "Presentation_du_nom", "Numero_de_periode"],
+    "full_key": ["Stage", "Session", "Presentation_du_nom", "Numero_de_periode"],
     "roles": {
         "principal": {
             "sheet":      "1.1 Inscription période de formation",
@@ -113,7 +113,7 @@ CASE_A = {
 CASE_B = {
     "label": "Inscriptions · session",
     "table": "participants",
-    "full_key": ["Libelle", "Stage", "Session", "Presentation_du_nom"],
+    "full_key": ["Stage", "Session", "Presentation_du_nom"],
     "roles": {
         "principal": {
             # HRA-Gérer_les_inscriptions.xlsx
@@ -265,7 +265,12 @@ SESSION_COLUMN_MAP: dict[str, str] = {
 
 # Clés d'upsert : 4 clés pour les fichiers avec périodes,
 # 3 pour les fichiers sans période (N_periode est alors absent)
-SESSION_UPSERT_KEYS: list[str] = ["Libelle", "Stage", "Session", "N_periode"]
+SESSION_UPSERT_KEYS: list[str] = ["Stage", "Session", "N_periode"]
+
+# Colonnes envoyées à la CRÉATION d'une ligne seulement, jamais pour écraser une
+# ligne existante (ex. libellé raccourci à la main dans Grist). Vider l'ensemble
+# pour que le fichier écrase toujours ces colonnes.
+INSERT_ONLY_COLS: set[str] = {"Libelle"}
 
 # Colonnes à ne pas envoyer si elles valent None
 SESSION_SKIP_NONE_COLS: set[str] = {"N_periode", "Nombre_d_heures", "Heure_de_debut", "Heure_de_fin"}

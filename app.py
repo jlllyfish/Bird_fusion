@@ -158,6 +158,7 @@ def api_preview():
 
 def _import_table(table: str, groups: list[Group]) -> dict:
     """Envoie les lots d'une table et compte lignes ajoutées / modifiées / inchangées."""
+    insert_only = set(getattr(mapping, "INSERT_ONLY_COLS", ()))
     # État de la table avant l'envoi
     before = fetch_snapshot(table)
     before_total = len(before) if before is not None else count_rows(table)
@@ -166,14 +167,14 @@ def _import_table(table: str, groups: list[Group]) -> dict:
     if before is not None:
         existing = list(before.values())
         planned_modified = sum(
-            count_changes(existing, g.rows, g.keys)["modified"] for g in groups
+            count_changes(existing, g.rows, g.keys, insert_only)["modified"] for g in groups
         )
 
     total_sent = 0
     for g in groups:
         for i in range(0, len(g.rows), BATCH_SIZE):
             batch = g.rows[i : i + BATCH_SIZE]
-            send_rows(table, batch, g.keys)
+            send_rows(table, batch, g.keys, insert_only)
             total_sent += len(batch)
             log.info(f"[{table}] Batch envoyé: {len(batch)} lignes")
 
@@ -181,7 +182,7 @@ def _import_table(table: str, groups: list[Group]) -> dict:
     after = fetch_snapshot(table)
     if before is not None and after is not None:
         # Comptage fiable : on compare ce que Grist contenait avant et après.
-        cols = {c for g in groups for r in g.rows for c in r}
+        cols = {c for g in groups for r in g.rows for c in r} - insert_only
         diff = diff_snapshots(before, after, cols)
         after_total = len(after)
         total_inserted = diff["inserted"]

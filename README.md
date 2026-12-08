@@ -30,7 +30,7 @@ Si un fichier optionnel est absent, les données des autres fichiers partent qua
 
 > Limite connue : le fichier Présence-Absence déposé **seul** n'est pas importable (c'est un rôle de fusion, il lui faut un fichier principal).
 
-Colonnes Grist alimentées : `Stage`, `Libelle`, `Session`, `Numero_de_periode` (cas A), `Presentation_du_nom`, `Etablissement`, `Registration_Status`, `Nbre_heures_suivies`, `Mail_agent_RenoirRH`. Clés d'upsert : `Libelle`, `Stage`, `Session`, `Presentation_du_nom` (+ `Numero_de_periode` dans le cas A).
+Colonnes Grist alimentées : `Stage`, `Libelle`, `Session`, `Numero_de_periode` (cas A), `Presentation_du_nom`, `Etablissement`, `Registration_Status`, `Nbre_heures_suivies`, `Mail_agent_RenoirRH`. Clés d'upsert : `Stage`, `Session`, `Presentation_du_nom` (+ `Numero_de_periode` dans le cas A). `Libelle` n'est pas une clé : un libellé raccourci dans Grist ne crée donc pas de doublon, et il n'est écrit qu'à la création de la ligne (`INSERT_ONLY_COLS` dans `mapping.py`).
 
 ### Table « Sessions » — jointure entre onglets
 
@@ -42,7 +42,7 @@ Un classeur = un profil, détecté par son onglet principal (le premier profil q
 | Sessions sans période · nombre d'heures | `Créer une session` | — |
 | Sessions sans période · standard | `Organiser des sessions` | `1.1 Lieu de la session` |
 
-Colonnes Grist alimentées : `Libelle`, `Stage`, `Session`, `N_periode`, `Date_de_debut`, `Date_de_fin`, `Etat_de_la_periode`, `Nombre_d_heures`, `Heure_de_debut`, `Heure_de_fin`, `Participants_maximum`, `Lieu_de_formation`, `Code_du_lieu`. Clés d'upsert : `Libelle`, `Stage`, `Session` (+ `N_periode` pour les sessions avec périodes).
+Colonnes Grist alimentées : `Libelle`, `Stage`, `Session`, `N_periode`, `Date_de_debut`, `Date_de_fin`, `Etat_de_la_periode`, `Nombre_d_heures`, `Heure_de_debut`, `Heure_de_fin`, `Participants_maximum`, `Lieu_de_formation`, `Code_du_lieu`. Clés d'upsert : `Stage`, `Session` (+ `N_periode` pour les sessions avec périodes). `Libelle` n'est pas une clé et n'est écrit qu'à la création de la ligne (`INSERT_ONLY_COLS` dans `mapping.py`).
 
 ### Aperçu avant envoi
 
