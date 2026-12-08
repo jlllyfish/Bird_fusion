@@ -51,7 +51,7 @@ COLUMN_MAP: dict[str, str] = {
     "Nombre heures présence par salarié":      "Nbre_heures_suivies",
     "Paid Hours":                               "Nbre_heures_suivies",
     "Nom participant":                         "Presentation_du_nom",
-    "Mail participant":                        "Mail_participant",
+    "Mail participant":                        "Mail_agent_RenoirRH",
 }
 
 # ── FICHIER CSV OPTIONNEL : mails des participants ────────────
@@ -159,7 +159,7 @@ BATCH_SIZE: int = 500
 
 # Colonnes à ne pas envoyer si elles valent None
 # (évite d'écraser des données existantes avec des blancs)
-SKIP_NONE_COLS: set[str] = {"Numero_de_periode", "Nbre_heures_suivies", "Etablissement", "Mail_participant"}
+SKIP_NONE_COLS: set[str] = {"Numero_de_periode", "Nbre_heures_suivies", "Etablissement", "Mail_agent_RenoirRH"}
 
 
 # ═════════════════════════════════════════════════════════════

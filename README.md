@@ -24,13 +24,13 @@ Le cas est détecté automatiquement.
 | | `HRA-Présence-Absence_session` (même onglet, colonne `Paid Hours`) | fusion, optionnel |
 | **C** — mails seuls | `Mails.csv` | principal |
 
-Le **CSV des mails** (séparateur `;`, encodage cp1252) est optionnel dans les cas A et B : `Nom participant` est rapproché de `Présentation du nom`, et `Mail participant` alimente `Mail_participant`.
+Le **CSV des mails** (séparateur `;`, encodage cp1252) est optionnel dans les cas A et B : `Nom participant` est rapproché de `Présentation du nom`, et `Mail participant` alimente `Mail_agent_RenoirRH`.
 
 Si un fichier optionnel est absent, les données des autres fichiers partent quand même vers Grist. Les valeurs vides **n'écrasent pas** les données déjà présentes dans Grist (`SKIP_NONE_COLS`).
 
 > Limite connue : le fichier Présence-Absence déposé **seul** n'est pas importable (c'est un rôle de fusion, il lui faut un fichier principal).
 
-Colonnes Grist alimentées : `Stage`, `Libelle`, `Session`, `Numero_de_periode` (cas A), `Presentation_du_nom`, `Etablissement`, `Registration_Status`, `Nbre_heures_suivies`, `Mail_participant`. Clés d'upsert : `Libelle`, `Stage`, `Session`, `Presentation_du_nom` (+ `Numero_de_periode` dans le cas A).
+Colonnes Grist alimentées : `Stage`, `Libelle`, `Session`, `Numero_de_periode` (cas A), `Presentation_du_nom`, `Etablissement`, `Registration_Status`, `Nbre_heures_suivies`, `Mail_agent_RenoirRH`. Clés d'upsert : `Libelle`, `Stage`, `Session`, `Presentation_du_nom` (+ `Numero_de_periode` dans le cas A).
 
 ### Table « Sessions » — jointure entre onglets
 
