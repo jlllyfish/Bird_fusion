@@ -152,15 +152,21 @@ def count_rows(table: str) -> int:
         return 0
 
 
-def fetch_records(table: str) -> list[dict] | None:
-    """Toutes les lignes de la table Grist ({colonne: valeur}). None si la lecture échoue."""
+def fetch_snapshot(table: str) -> dict[int, dict] | None:
+    """État de la table Grist : {id de ligne: {colonne: valeur}}. None si la lecture échoue."""
     try:
         resp = _build_session().get(_records_url(table), headers=_headers(), timeout=60)
         if not resp.ok:
             return None
-        return [r.get("fields", {}) for r in resp.json().get("records", [])]
+        return {r["id"]: r.get("fields", {}) for r in resp.json().get("records", [])}
     except Exception:
         return None
+
+
+def fetch_records(table: str) -> list[dict] | None:
+    """Toutes les lignes de la table Grist ({colonne: valeur}). None si la lecture échoue."""
+    snap = fetch_snapshot(table)
+    return None if snap is None else list(snap.values())
 
 
 def _cmp(value):
@@ -215,6 +221,22 @@ def count_changes(existing: list[dict], rows: list[dict], upsert_keys: list[str]
         else:
             unchanged += 1
     return {"added": added, "modified": modified, "unchanged": unchanged}
+
+
+def diff_snapshots(before: dict, after: dict, columns) -> dict:
+    """
+    Compare l'état de la table Grist avant et après l'envoi.
+    C'est Grist qui a fait le rapprochement des lignes : on se contente de voir
+    quelles lignes (même id) ont changé sur les colonnes envoyées.
+    Retourne {"inserted": n, "modified": n}.
+    """
+    inserted = len(after.keys() - before.keys())
+    modified = 0
+    for rid in before.keys() & after.keys():
+        b, a = before[rid], after[rid]
+        if any(_cmp(b.get(c)) != _cmp(a.get(c)) for c in columns):
+            modified += 1
+    return {"inserted": inserted, "modified": modified}
 
 
 def send_rows(table: str, rows: list[dict], upsert_keys: list[str]) -> dict:

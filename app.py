@@ -46,7 +46,8 @@ from grist_client import (  # noqa: E402
     check_config,
     count_changes,
     count_rows,
-    fetch_records,
+    diff_snapshots,
+    fetch_snapshot,
     send_rows,
     table_id,
 )
@@ -157,12 +158,13 @@ def api_preview():
 
 def _import_table(table: str, groups: list[Group]) -> dict:
     """Envoie les lots d'une table et compte lignes ajoutées / modifiées / inchangées."""
-    # État actuel de la table : sert à compter lignes ajoutées / modifiées / inchangées
-    existing = fetch_records(table)
-    before_total = len(existing) if existing is not None else count_rows(table)
+    # État de la table avant l'envoi
+    before = fetch_snapshot(table)
+    before_total = len(before) if before is not None else count_rows(table)
     log.info(f"[{table}] Lignes Grist avant: {before_total}")
     planned_modified = None
-    if existing is not None:
+    if before is not None:
+        existing = list(before.values())
         planned_modified = sum(
             count_changes(existing, g.rows, g.keys)["modified"] for g in groups
         )
@@ -175,17 +177,34 @@ def _import_table(table: str, groups: list[Group]) -> dict:
             total_sent += len(batch)
             log.info(f"[{table}] Batch envoyé: {len(batch)} lignes")
 
-    after_total = count_rows(table)
-    total_inserted = max(after_total - before_total, 0)
-    matched = max(total_sent - total_inserted, 0)
-    if planned_modified is None:
-        modified = unchanged = None
-    else:
-        modified = min(planned_modified, matched)
+    # État de la table après l'envoi
+    after = fetch_snapshot(table)
+    if before is not None and after is not None:
+        # Comptage fiable : on compare ce que Grist contenait avant et après.
+        cols = {c for g in groups for r in g.rows for c in r}
+        diff = diff_snapshots(before, after, cols)
+        after_total = len(after)
+        total_inserted = diff["inserted"]
+        matched = max(total_sent - total_inserted, 0)
+        modified = min(diff["modified"], matched)
         unchanged = matched - modified
+        if planned_modified is not None and planned_modified != modified:
+            log.warning(
+                f"[{table}] Modifiées: {modified} (comparaison avant/après) "
+                f"≠ {planned_modified} (comparaison par clés) — comptage avant/après retenu"
+            )
+    else:
+        after_total = count_rows(table)
+        total_inserted = max(after_total - before_total, 0)
+        matched = max(total_sent - total_inserted, 0)
+        if planned_modified is None:
+            modified = unchanged = None
+        else:
+            modified = min(planned_modified, matched)
+            unchanged = matched - modified
     # "À jour" seulement si les deux comptages Grist sont fiables
     up_to_date = (
-        existing is not None and after_total > 0 and total_inserted == 0 and modified == 0
+        before is not None and after_total > 0 and total_inserted == 0 and modified == 0
     )
     log.info(
         f"[{table}] Résultat: {total_inserted} ajoutées, {modified} modifiées, "
