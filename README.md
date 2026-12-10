@@ -65,6 +65,14 @@ python3 app.py
 
 Puis ouvrir <http://localhost:5000> (le navigateur ne s'ouvre automatiquement qu'avec l'exe). Arrêt : `Ctrl+C`.
 
+### Linux / macOS : lanceur `bird.sh`
+
+```bash
+bash bird.sh
+```
+
+Au premier lancement, le script crée l'environnement Python (`venv/`) et installe les dépendances (accès internet requis), puis démarre Bird et ouvre le navigateur. Il faut un fichier `.env` dans le dossier (voir plus bas) ; sur Debian/Ubuntu, le paquet `python3-venv` doit être installé. Arrêt : `Ctrl+C`.
+
 ## Configuration Grist
 
 Copier `.env.example` en `.env` à côté de `app.py` :
