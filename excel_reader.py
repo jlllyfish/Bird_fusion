@@ -12,6 +12,7 @@ gérés par workbook_reader.py ; engine.py répartit les fichiers entre les deux
 
 import csv
 import logging
+import unicodedata
 from datetime import time
 from pathlib import Path
 
@@ -131,10 +132,24 @@ def _norm(v) -> str:
     return str(v).strip().casefold()
 
 
+def _norm_name(v) -> str:
+    """
+    Nom pour comparaison : sans virgule, espaces unifiés, casse ignorée.
+    RenoirRH écrit « DUPONT, Jean » dans un fichier et « DUPONT Jean » (parfois en
+    majuscules) dans un autre pour les participants externes.
+    """
+    text = unicodedata.normalize("NFKC", str(v)).replace(",", " ")
+    return " ".join(text.split()).casefold()
+
+
+def _norm_key(col: str, v) -> str:
+    return _norm_name(v) if col == "Presentation_du_nom" else _norm(v)
+
+
 def _key_of(record: dict, key_cols: list[str]) -> tuple | None:
     if not all(k in record and record[k] not in (None, "") for k in key_cols):
         return None
-    return tuple(_norm(record[k]) for k in key_cols)
+    return tuple(_norm_key(k, record[k]) for k in key_cols)
 
 
 def _find_sheet(sheets: dict, wanted: str) -> str | None:
@@ -228,7 +243,18 @@ def _merge_full_key(merged: dict, records: list[dict], full_key: list[str]):
         key = _key_of(rec, full_key)
         if key is None:
             continue
-        merged.setdefault(key, {}).update(rec)
+        current = merged.get(key)
+        if current is None:
+            merged[key] = dict(rec)
+        else:
+            # Même ligne. Si une colonne-clé ne diffère que par la virgule ou les
+            # espaces (nom d'un participant externe), on garde l'écriture du fichier
+            # qui a créé la ligne ; sinon comportement habituel (la valeur la plus
+            # récente est reprise).
+            current.update({
+                c: v for c, v in rec.items()
+                if c not in full_key or _norm(v) == _norm(current.get(c))
+            })
 
 
 def _apply_lookup(merged: dict, records: list[dict], join_key: list[str]) -> int:
@@ -244,10 +270,13 @@ def _apply_lookup(merged: dict, records: list[dict], join_key: list[str]) -> int
         reduced = tuple(rec.get(k) for k in join_key)
         if any(v in (None, "") for v in reduced):
             continue
-        reduced = tuple(_norm(v) for v in reduced)
+        reduced = tuple(_norm_key(k, v) for k, v in zip(join_key, reduced))
         extra = index.get(reduced)
         if extra:
-            rec.update(extra)
+            rec.update({
+                c: v for c, v in extra.items()
+                if c not in join_key or _norm(v) == _norm(rec.get(c))
+            })
             matched += 1
     return matched
 
