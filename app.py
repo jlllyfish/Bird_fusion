@@ -43,6 +43,7 @@ from grist_client import (  # noqa: E402
     TABLE_ENV,
     TABLE_LABELS,
     _build_session,
+    align_names,
     check_config,
     count_changes,
     count_rows,
@@ -163,6 +164,9 @@ def _import_table(table: str, groups: list[Group]) -> dict:
     before = fetch_snapshot(table)
     before_total = len(before) if before is not None else count_rows(table)
     log.info(f"[{table}] Lignes Grist avant: {before_total}")
+    if before is not None:
+        for g in groups:
+            g.rows = align_names(g.rows, g.keys, before)
     planned_modified = None
     if before is not None:
         existing = list(before.values())

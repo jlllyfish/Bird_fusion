@@ -6,6 +6,7 @@ Gestion du proxy PAC optionnel via .env
 import os
 import sys
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -226,6 +227,60 @@ def count_changes(
         else:
             unchanged += 1
     return {"added": added, "modified": modified, "unchanged": unchanged}
+
+
+def _name_norm(value) -> str:
+    """Nom sans virgule, espaces unifiés, casse ignorée (voir excel_reader._norm_name)."""
+    text = unicodedata.normalize("NFKC", str(value)).replace(",", " ")
+    return " ".join(text.split()).casefold()
+
+
+def _ctx_norm(value):
+    """Valeur de clé normalisée (nombres comparés comme nombres, texte sans casse)."""
+    value = _cmp(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return value.strip().casefold()
+    return value
+
+
+def align_names(rows: list[dict], upsert_keys: list[str], existing: dict) -> list[dict]:
+    """
+    Aligne `Presentation_du_nom` sur l'écriture déjà présente dans Grist.
+    « BAROCCI, Margot » / « BAROCCI Margot » / « Barocci, Margot » désignent la même
+    personne : si Grist contient déjà cette personne (mêmes autres clés) sous une autre
+    écriture, on envoie cette écriture-là, sinon la ligne créerait un doublon.
+    Écriture identique ou personne inconnue : ligne inchangée.
+    """
+    name_col = "Presentation_du_nom"
+    if name_col not in upsert_keys or not existing:
+        return rows
+    others = [k for k in upsert_keys if k != name_col]
+
+    index: dict[tuple, set] = {}
+    for rec in existing.values():
+        name = rec.get(name_col)
+        if not name or not isinstance(name, str):
+            continue
+        ctx = tuple(_ctx_norm(rec.get(k)) for k in others)
+        index.setdefault((ctx, _name_norm(name)), set()).add(name)
+
+    out = []
+    for row in rows:
+        name = row.get(name_col)
+        if not name:
+            out.append(row)
+            continue
+        ctx = tuple(_ctx_norm(row.get(k)) for k in others)
+        spellings = index.get((ctx, _name_norm(name)), set())
+        if not spellings or name in spellings:
+            out.append(row)
+        else:
+            for spelling in sorted(spellings):
+                out.append({**row, name_col: spelling})
+    return out
 
 
 def diff_snapshots(before: dict, after: dict, columns) -> dict:
